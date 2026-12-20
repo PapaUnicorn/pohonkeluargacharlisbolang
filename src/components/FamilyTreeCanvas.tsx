@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowRight,
+  Maximize2,
+  Minus,
+  Plus,
+} from 'lucide-react';
 import {
   formatDisplayName,
   formatLifespan,
@@ -7,38 +13,65 @@ import {
   isMemberDeceased,
   type FamilyMember,
 } from '../types/family';
-import { CARD_H, CARD_W, computeTreeLayout } from '../lib/treeLayout';
+import {
+  CARD_H,
+  CARD_W,
+  computeTreeLayout,
+  type TreeOrientation,
+} from '../lib/treeLayout';
 import { RoleAvatar } from './RoleAvatar';
 
 interface FamilyTreeCanvasProps {
   members: FamilyMember[];
+  orientation: TreeOrientation;
   selectedMemberId: string | null;
   highlightedMemberId: string | null;
   matchingIds: Set<string>;
   searchActive: boolean;
   focusRequest: { memberId: string; nonce: number } | null;
   onSelectMember: (member: FamilyMember) => void;
+  onToggleOrientation: () => void;
 }
 
-const MIN_SCALE = 0.3;
+const MIN_SCALE = 0.28;
 const MAX_SCALE = 2.0;
+
+interface PointerPoint {
+  x: number;
+  y: number;
+}
 
 export function FamilyTreeCanvas({
   members,
+  orientation,
   selectedMemberId,
   highlightedMemberId,
   matchingIds,
   searchActive,
   focusRequest,
   onSelectMember,
+  onToggleOrientation,
 }: FamilyTreeCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
   const [isDragging, setIsDragging] = useState(false);
+
+  const activePointersRef = useRef<Map<number, PointerPoint>>(new Map());
   const dragStartRef = useRef<{ clientX: number; clientY: number; startX: number; startY: number } | null>(null);
+  const pinchStartRef = useRef<{
+    distance: number;
+    midX: number;
+    midY: number;
+    startScale: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
   const movedRef = useRef(false);
 
-  const layout = useMemo(() => computeTreeLayout(members), [members]);
+  const layout = useMemo(
+    () => computeTreeLayout(members, orientation),
+    [members, orientation]
+  );
 
   const fitToView = useCallback(() => {
     const el = containerRef.current;
@@ -48,27 +81,47 @@ export function FamilyTreeCanvas({
     }
     const vw = el.clientWidth;
     const vh = el.clientHeight;
-    const pad = 40;
-    const sx = (vw - pad * 2) / layout.width;
-    const sy = (vh - pad * 2) / layout.height;
-    const nextScale = Math.max(0.42, Math.min(1.05, Math.min(sx, sy)));
-    const nextX = (vw - layout.width * nextScale) / 2;
-    const nextY = Math.max(16, (vh - layout.height * nextScale) / 2);
-    setTransform({ x: nextX, y: nextY, scale: nextScale });
-  }, [layout.width, layout.height, layout.nodes.length]);
+    const isNarrow = vw < 768;
+    const padX = isNarrow ? 20 : 40;
+    const topSafe = isNarrow ? 68 : 64;
+    const bottomSafe = isNarrow ? 72 : 56;
+    const availW = Math.max(200, vw - padX * 2);
+    const availH = Math.max(200, vh - topSafe - bottomSafe);
 
-  // Fit on initial load or when member count changes from 0 -> >0
-  const hasFittedRef = useRef(false);
+    const sx = availW / layout.width;
+    const sy = availH / layout.height;
+    const fitScale = Math.min(sx, sy);
+
+    // On mobile left-to-right, prefer readable scale aligned to the left generation column if tree is wide
+    if (orientation === 'horizontal' && isNarrow && fitScale < 0.52) {
+      const mobileScale = 0.62;
+      setTransform({
+        scale: mobileScale,
+        x: 12,
+        y: Math.max(topSafe, (vh - layout.height * mobileScale) / 2),
+      });
+      return;
+    }
+
+    const nextScale = Math.max(0.36, Math.min(1.02, fitScale));
+    const nextX = (vw - layout.width * nextScale) / 2;
+    const nextY = topSafe + (availH - layout.height * nextScale) / 2;
+    setTransform({ x: nextX, y: nextY, scale: nextScale });
+  }, [layout.width, layout.height, layout.nodes.length, orientation]);
+
+  // Fit on mount, when orientation changes, or when empty -> non-empty
+  const lastFitKeyRef = useRef('');
   useEffect(() => {
-    if (layout.nodes.length > 0 && !hasFittedRef.current) {
-      hasFittedRef.current = true;
+    const key = `${layout.nodes.length > 0 ? 'has' : 'empty'}:${orientation}`;
+    if (layout.nodes.length > 0 && lastFitKeyRef.current !== key) {
+      lastFitKeyRef.current = key;
       const timer = requestAnimationFrame(() => fitToView());
       return () => cancelAnimationFrame(timer);
     }
     if (layout.nodes.length === 0) {
-      hasFittedRef.current = false;
+      lastFitKeyRef.current = '';
     }
-  }, [layout.nodes.length, fitToView]);
+  }, [layout.nodes.length, orientation, fitToView]);
 
   // Focus & pan smoothly to a specific searched or linked member
   useEffect(() => {
@@ -78,7 +131,7 @@ export function FamilyTreeCanvas({
     if (!el || !node) return;
     const vw = el.clientWidth;
     const vh = el.clientHeight;
-    const targetScale = Math.max(0.85, Math.min(1.1, transform.scale < 0.7 ? 0.95 : transform.scale));
+    const targetScale = Math.max(0.82, Math.min(1.05, transform.scale < 0.68 ? 0.9 : transform.scale));
     setTransform({
       scale: targetScale,
       x: vw / 2 - node.centerX * targetScale,
@@ -115,7 +168,6 @@ export function FamilyTreeCanvas({
       const mouseX = e.clientX - rect.left;
       const mouseY = e.clientY - rect.top;
       const delta = e.deltaY < 0 ? 1.1 : 0.91;
-
       setTransform((prev) => {
         const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, prev.scale * delta));
         const ratio = nextScale / prev.scale;
@@ -131,36 +183,97 @@ export function FamilyTreeCanvas({
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button[data-node-card="true"]')) return;
-    setIsDragging(true);
-    movedRef.current = false;
-    dragStartRef.current = {
-      clientX: e.clientX,
-      clientY: e.clientY,
-      startX: transform.x,
-      startY: transform.y,
-    };
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     e.currentTarget.setPointerCapture(e.pointerId);
+
+    const pts = Array.from(activePointersRef.current.values());
+    if (pts.length === 1) {
+      setIsDragging(true);
+      movedRef.current = false;
+      pinchStartRef.current = null;
+      dragStartRef.current = {
+        clientX: pts[0].x,
+        clientY: pts[0].y,
+        startX: transform.x,
+        startY: transform.y,
+      };
+    } else if (pts.length === 2) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      const distance = Math.hypot(dx, dy);
+      const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+      const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+      movedRef.current = true;
+      dragStartRef.current = null;
+      pinchStartRef.current = {
+        distance: Math.max(10, distance),
+        midX,
+        midY,
+        startScale: transform.scale,
+        startX: transform.x,
+        startY: transform.y,
+      };
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStartRef.current) return;
-    const dx = e.clientX - dragStartRef.current.clientX;
-    const dy = e.clientY - dragStartRef.current.clientY;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
-      movedRef.current = true;
+    if (!activePointersRef.current.has(e.pointerId)) return;
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pts = Array.from(activePointersRef.current.values());
+
+    if (pts.length >= 2 && pinchStartRef.current) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      const distance = Math.max(10, Math.hypot(dx, dy));
+      const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+      const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+      const pinch = pinchStartRef.current;
+
+      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, pinch.startScale * (distance / pinch.distance)));
+      const ratio = nextScale / pinch.startScale;
+      setTransform({
+        scale: nextScale,
+        x: midX - (pinch.midX - pinch.startX) * ratio,
+        y: midY - (pinch.midY - pinch.startY) * ratio,
+      });
+      return;
     }
-    setTransform((prev) => ({
-      ...prev,
-      x: dragStartRef.current!.startX + dx,
-      y: dragStartRef.current!.startY + dy,
-    }));
+
+    if (pts.length === 1 && dragStartRef.current) {
+      const dx = pts[0].x - dragStartRef.current.clientX;
+      const dy = pts[0].y - dragStartRef.current.clientY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        movedRef.current = true;
+      }
+      setTransform((prev) => ({
+        ...prev,
+        x: dragStartRef.current!.startX + dx,
+        y: dragStartRef.current!.startY + dy,
+      }));
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    dragStartRef.current = null;
-    setIsDragging(false);
+    activePointersRef.current.delete(e.pointerId);
+    const pts = Array.from(activePointersRef.current.values());
+    if (pts.length === 1) {
+      pinchStartRef.current = null;
+      dragStartRef.current = {
+        clientX: pts[0].x,
+        clientY: pts[0].y,
+        startX: transform.x,
+        startY: transform.y,
+      };
+    } else if (pts.length === 0) {
+      pinchStartRef.current = null;
+      dragStartRef.current = null;
+      setIsDragging(false);
+    }
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
@@ -175,7 +288,7 @@ export function FamilyTreeCanvas({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className={`relative w-full h-full overflow-hidden tree-canvas-grid select-none ${
+      className={`relative w-full h-full overflow-hidden tree-canvas-grid select-none touch-none ${
         isDragging ? 'cursor-grabbing' : 'cursor-grab'
       }`}
       aria-label="Kanvas interaktif pohon silsilah keluarga"
@@ -190,16 +303,26 @@ export function FamilyTreeCanvas({
         }}
         className={`relative ${isDragging ? '' : 'transition-transform duration-200 ease-out'}`}
       >
-        {/* Generation row labels */}
-        {layout.generationBands.map((band) => (
-          <div
-            key={`gen-${band.generation}`}
-            style={{ top: band.y + band.height / 2 - 12, left: 16 }}
-            className="absolute text-[11px] font-medium tracking-wider text-[#8C6239]/80 uppercase pointer-events-none tabular-nums"
-          >
-            Gen {band.generation + 1}
-          </div>
-        ))}
+        {/* Generation labels */}
+        {layout.generationBands.map((band) =>
+          orientation === 'horizontal' ? (
+            <div
+              key={`gen-${band.generation}`}
+              style={{ left: band.x, top: band.y, width: band.width }}
+              className="absolute text-center text-[11px] font-semibold tracking-wider text-[#8C6239]/85 uppercase pointer-events-none tabular-nums"
+            >
+              Generasi {band.generation + 1}
+            </div>
+          ) : (
+            <div
+              key={`gen-${band.generation}`}
+              style={{ top: band.y + band.height / 2 - 10, left: 16 }}
+              className="absolute text-[11px] font-semibold tracking-wider text-[#8C6239]/85 uppercase pointer-events-none tabular-nums"
+            >
+              Gen {band.generation + 1}
+            </div>
+          )
+        )}
 
         {/* SVG Connector Layer */}
         <svg
@@ -208,7 +331,6 @@ export function FamilyTreeCanvas({
           className="absolute inset-0 pointer-events-none overflow-visible"
           aria-hidden="true"
         >
-          {/* Parent-child orthogonal connectors */}
           {layout.parentChildLinks.map((link) => (
             <path
               key={link.id}
@@ -221,14 +343,13 @@ export function FamilyTreeCanvas({
             />
           ))}
 
-          {/* Marriage lines */}
           {layout.marriageLinks.map((mLink) => (
             <g key={mLink.id}>
               <line
-                x1={mLink.a.x + mLink.a.width}
-                y1={mLink.y}
-                x2={mLink.b.x}
-                y2={mLink.y}
+                x1={mLink.x1}
+                y1={mLink.y1}
+                x2={mLink.x2}
+                y2={mLink.y2}
                 stroke="#8C6239"
                 strokeWidth={2}
               />
@@ -307,64 +428,74 @@ export function FamilyTreeCanvas({
         })}
       </div>
 
-      {/* Bottom Left Legend (Quiet unboxed inline metadata) */}
-      <div className="hidden sm:flex items-center gap-4 px-3.5 py-2 bg-white/92 backdrop-blur-sm border border-[#E0D8CC] rounded-lg absolute bottom-4 left-4 text-[11.5px] text-[#5C5349] pointer-events-none">
+      {/* Minimal Bottom-Left Legend (desktop) */}
+      <div className="hidden md:flex items-center gap-3.5 px-3 py-1.5 bg-white/92 backdrop-blur-sm border border-[#E0D8CC] rounded-lg absolute bottom-4 left-4 text-[11px] text-[#5C5349] pointer-events-none">
         <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block w-4 h-[2px] bg-[#8C6239]" aria-hidden="true" />
+          <span className="inline-block w-3.5 h-[2px] bg-[#8C6239]" aria-hidden="true" />
           Pasangan
         </span>
         <span aria-hidden="true" className="text-[#C8BDAE]">·</span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block w-4 h-[2px] bg-[#8A7F72]" aria-hidden="true" />
+          <span className="inline-block w-3.5 h-[2px] bg-[#8A7F72]" aria-hidden="true" />
           Keturunan
         </span>
         <span aria-hidden="true" className="text-[#C8BDAE]">·</span>
         <span>
-          <strong className="font-semibold text-[#3F3A35]">+</strong> Menandakan Almarhum/ah
+          <strong className="font-semibold text-[#3F3A35]">+</strong> Almarhum/ah
         </span>
       </div>
 
-      {/* Bottom Right Zoom Controls */}
-      <div className="flex items-center gap-1 p-1 bg-white/95 backdrop-blur-sm border border-[#E0D8CC] rounded-lg absolute bottom-4 right-4 shadow-[0_2px_8px_rgba(31,27,24,0.06)]">
+      {/* Bottom Right Touch-Friendly Controls */}
+      <div className="flex items-center gap-1 p-1 bg-white/95 backdrop-blur-sm border border-[#E0D8CC] rounded-lg absolute bottom-4 right-4 shadow-[0_2px_10px_rgba(31,27,24,0.08)]">
         <button
           type="button"
-          onClick={() => handleZoomBy(0.84)}
+          onClick={onToggleOrientation}
+          title={orientation === 'horizontal' ? 'Ubah ke atas-bawah' : 'Ubah ke kiri-kanan'}
+          aria-label={orientation === 'horizontal' ? 'Ubah arah pohon ke atas bawah' : 'Ubah arah pohon ke kiri kanan'}
+          className="h-10 sm:h-9 px-2.5 flex items-center gap-1 rounded-md text-[11px] font-medium text-[#1F1B18] hover:bg-[#F3EFE7] transition-colors cursor-pointer whitespace-nowrap"
+        >
+          {orientation === 'horizontal' ? (
+            <>
+              <ArrowRight className="w-3.5 h-3.5 text-[#1B4D3E]" />
+              <span className="hidden sm:inline">Kiri-Kanan</span>
+            </>
+          ) : (
+            <>
+              <ArrowDown className="w-3.5 h-3.5 text-[#1B4D3E]" />
+              <span className="hidden sm:inline">Atas-Bawah</span>
+            </>
+          )}
+        </button>
+        <div className="w-px h-5 bg-[#E0D8CC]" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => handleZoomBy(0.82)}
           title="Perkecil"
           aria-label="Perkecil tampilan pohon"
-          className="w-9 h-9 flex items-center justify-center rounded-md text-[#1F1B18] hover:bg-[#F3EFE7] transition-colors cursor-pointer"
+          className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center rounded-md text-[#1F1B18] hover:bg-[#F3EFE7] transition-colors cursor-pointer"
         >
           <Minus className="w-4 h-4" />
         </button>
-        <span className="px-2 text-xs font-medium text-[#5C5349] tabular-nums min-w-[46px] text-center">
+        <span className="hidden sm:inline-block px-1.5 text-xs font-medium text-[#5C5349] tabular-nums min-w-[42px] text-center">
           {Math.round(transform.scale * 100)}%
         </span>
         <button
           type="button"
-          onClick={() => handleZoomBy(1.18)}
+          onClick={() => handleZoomBy(1.2)}
           title="Perbesar"
           aria-label="Perbesar tampilan pohon"
-          className="w-9 h-9 flex items-center justify-center rounded-md text-[#1F1B18] hover:bg-[#F3EFE7] transition-colors cursor-pointer"
+          className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center rounded-md text-[#1F1B18] hover:bg-[#F3EFE7] transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
         </button>
-        <div className="w-px h-5 bg-[#E0D8CC] mx-0.5" aria-hidden="true" />
         <button
           type="button"
           onClick={fitToView}
           title="Paskan ke layar"
           aria-label="Paskan seluruh pohon ke layar"
-          className="w-9 h-9 flex items-center justify-center rounded-md text-[#1F1B18] hover:bg-[#F3EFE7] transition-colors cursor-pointer"
+          className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center rounded-md text-[#1F1B18] hover:bg-[#F3EFE7] transition-colors cursor-pointer"
         >
           <Maximize2 className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setTransform({ x: 32, y: 24, scale: 1 })}
-          title="Reset 100%"
-          aria-label="Reset zoom ke 100 persen"
-          className="w-9 h-9 flex items-center justify-center rounded-md text-[#1F1B18] hover:bg-[#F3EFE7] transition-colors cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
         </button>
       </div>
     </div>

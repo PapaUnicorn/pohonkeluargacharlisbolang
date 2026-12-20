@@ -1,10 +1,15 @@
 import type { FamilyMember } from '../types/family';
 
+export type TreeOrientation = 'vertical' | 'horizontal';
+
 export const CARD_W = 216;
 export const CARD_H = 104;
 export const SPOUSE_GAP = 32;
 export const UNIT_GAP = 54;
 export const GEN_GAP = 98;
+export const H_SPOUSE_GAP = 22;
+export const H_UNIT_GAP = 38;
+export const H_GEN_GAP = 86;
 export const CANVAS_PAD_X = 72;
 export const CANVAS_PAD_Y = 64;
 
@@ -22,9 +27,13 @@ export interface MarriageLink {
   id: string;
   a: PositionedNode;
   b: PositionedNode;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
   midX: number;
   midY: number;
-  y: number;
+  y: number; // kept for vertical PDF renderer compatibility
 }
 
 export interface ParentChildLink {
@@ -38,12 +47,15 @@ export interface ParentChildLink {
 
 export interface GenerationBand {
   generation: number;
+  x: number;
   y: number;
+  width: number;
   height: number;
   count: number;
 }
 
 export interface TreeLayoutResult {
+  orientation: TreeOrientation;
   nodes: PositionedNode[];
   nodeMap: Map<string, PositionedNode>;
   marriageLinks: MarriageLink[];
@@ -57,14 +69,70 @@ interface Unit {
   id: string;
   members: FamilyMember[];
   generation: number;
-  x: number;
-  width: number;
-  anchorX: number | null;
+  pos: number; // X for vertical, Y for horizontal
+  size: number; // width for vertical, height for horizontal
+  anchor: number | null;
 }
 
-export function computeTreeLayout(members: FamilyMember[]): TreeLayoutResult {
+function buildRowUnits(
+  rowMembersInput: FamilyMember[],
+  row: number,
+  gen: number,
+  byId: Map<string, FamilyMember>,
+  genToRow: Map<number, number>,
+  cardExtent: number,
+  spouseGap: number
+): Unit[] {
+  const rowMembers = [...rowMembersInput].sort((a, b) => {
+    if (a.order !== b.order) return a.order - b.order;
+    return a.fullName.localeCompare(b.fullName, 'id');
+  });
+
+  const visited = new Set<string>();
+  const units: Unit[] = [];
+
+  for (const m of rowMembers) {
+    if (visited.has(m.id)) continue;
+    const group: FamilyMember[] = [m];
+    visited.add(m.id);
+
+    for (const sId of m.spouseIds) {
+      const spouse = byId.get(sId);
+      if (spouse && !visited.has(spouse.id) && (genToRow.get(spouse.generation) ?? 0) === row) {
+        group.push(spouse);
+        visited.add(spouse.id);
+      }
+    }
+
+    group.sort((a, b) => {
+      const aHasP = a.parentIds.some((id) => byId.has(id)) ? 0 : 1;
+      const bHasP = b.parentIds.some((id) => byId.has(id)) ? 0 : 1;
+      if (aHasP !== bHasP) return aHasP - bHasP;
+      if (a.order !== b.order) return a.order - b.order;
+      return a.gender === 'L' ? -1 : 1;
+    });
+
+    const unitSize = group.length * cardExtent + (group.length - 1) * spouseGap;
+    units.push({
+      id: group.map((g) => g.id).join('__'),
+      members: group,
+      generation: gen,
+      pos: 0,
+      size: unitSize,
+      anchor: null,
+    });
+  }
+
+  return units;
+}
+
+export function computeTreeLayout(
+  members: FamilyMember[],
+  orientation: TreeOrientation = 'vertical'
+): TreeLayoutResult {
   if (members.length === 0) {
     return {
+      orientation,
       nodes: [],
       nodeMap: new Map(),
       marriageLinks: [],
@@ -75,10 +143,17 @@ export function computeTreeLayout(members: FamilyMember[]): TreeLayoutResult {
     };
   }
 
+  const isHorizontal = orientation === 'horizontal';
+  const cardExtent = isHorizontal ? CARD_H : CARD_W;
+  const spouseGap = isHorizontal ? H_SPOUSE_GAP : SPOUSE_GAP;
+  const unitGap = isHorizontal ? H_UNIT_GAP : UNIT_GAP;
+  const genGap = isHorizontal ? H_GEN_GAP : GEN_GAP;
+  const padX = isHorizontal ? 44 : CANVAS_PAD_X;
+  const padY = isHorizontal ? 60 : CANVAS_PAD_Y;
+
   const byId = new Map<string, FamilyMember>();
   members.forEach((m) => byId.set(m.id, m));
 
-  // Normalize generation levels so min generation starts at 0
   const uniqueGens = Array.from(new Set(members.map((m) => m.generation))).sort((a, b) => a - b);
   const genToRow = new Map<number, number>();
   uniqueGens.forEach((g, idx) => genToRow.set(g, idx));
@@ -90,169 +165,119 @@ export function computeTreeLayout(members: FamilyMember[]): TreeLayoutResult {
     membersByRow.get(row)!.push(m);
   });
 
-  const unitsByRow = new Map<number, Unit[]>();
-  const memberToUnit = new Map<string, Unit>();
-  const memberCenterX = new Map<string, number>();
-
   const rows = Array.from(membersByRow.keys()).sort((a, b) => a - b);
+  const unitsByRow = new Map<number, Unit[]>();
+  const memberCenter = new Map<string, number>();
 
-  // Build couple units per row (deterministic, zero duplicates)
   for (const row of rows) {
-    const rowMembers = [...membersByRow.get(row)!].sort((a, b) => {
-      if (a.order !== b.order) return a.order - b.order;
-      return a.fullName.localeCompare(b.fullName, 'id');
-    });
-
-    const visited = new Set<string>();
-    const units: Unit[] = [];
-
-    for (const m of rowMembers) {
-      if (visited.has(m.id)) continue;
-      const group: FamilyMember[] = [m];
-      visited.add(m.id);
-
-      // Attach spouses that live in the same generation row
-      for (const sId of m.spouseIds) {
-        const spouse = byId.get(sId);
-        if (spouse && !visited.has(spouse.id) && (genToRow.get(spouse.generation) ?? 0) === row) {
-          group.push(spouse);
-          visited.add(spouse.id);
-        }
-      }
-
-      // Order spouses cleanly: member with parents in tree first, else order/gender L before P
-      group.sort((a, b) => {
-        const aHasP = a.parentIds.some((id) => byId.has(id)) ? 0 : 1;
-        const bHasP = b.parentIds.some((id) => byId.has(id)) ? 0 : 1;
-        if (aHasP !== bHasP) return aHasP - bHasP;
-        if (a.order !== b.order) return a.order - b.order;
-        return a.gender === 'L' ? -1 : 1;
-      });
-
-      const unitWidth = group.length * CARD_W + (group.length - 1) * SPOUSE_GAP;
-      const unit: Unit = {
-        id: group.map((g) => g.id).join('__'),
-        members: group,
-        generation: uniqueGens[row],
-        x: 0,
-        width: unitWidth,
-        anchorX: null,
-      };
-      units.push(unit);
-      group.forEach((gm) => memberToUnit.set(gm.id, unit));
-    }
-
-    unitsByRow.set(row, units);
+    unitsByRow.set(
+      row,
+      buildRowUnits(membersByRow.get(row)!, row, uniqueGens[row], byId, genToRow, cardExtent, spouseGap)
+    );
   }
 
-  // Initial top-down placement based on parent positions
-  let maxRowWidth = 0;
+  // Forward pass (top->bottom for vertical, left->right for horizontal)
+  let maxCrossSpan = 0;
   for (const row of rows) {
     const units = unitsByRow.get(row)!;
 
-    // Compute preferred anchor X from parents in upper rows
     for (const unit of units) {
-      const parentXs: number[] = [];
+      const parentCenters: number[] = [];
       for (const m of unit.members) {
         for (const pId of m.parentIds) {
-          const px = memberCenterX.get(pId);
-          if (px !== undefined) parentXs.push(px);
+          const pc = memberCenter.get(pId);
+          if (pc !== undefined) parentCenters.push(pc);
         }
       }
-      if (parentXs.length > 0) {
-        unit.anchorX = parentXs.reduce((sum, v) => sum + v, 0) / parentXs.length;
+      if (parentCenters.length > 0) {
+        unit.anchor = parentCenters.reduce((s, v) => s + v, 0) / parentCenters.length;
       }
     }
 
     units.sort((a, b) => {
-      if (a.anchorX !== null && b.anchorX !== null && Math.abs(a.anchorX - b.anchorX) > 2) {
-        return a.anchorX - b.anchorX;
+      if (a.anchor !== null && b.anchor !== null && Math.abs(a.anchor - b.anchor) > 2) {
+        return a.anchor - b.anchor;
       }
-      if (a.anchorX !== null && b.anchorX === null) return -1;
-      if (a.anchorX === null && b.anchorX !== null) return 1;
+      if (a.anchor !== null && b.anchor === null) return -1;
+      if (a.anchor === null && b.anchor !== null) return 1;
       return (a.members[0]?.order ?? 0) - (b.members[0]?.order ?? 0);
     });
 
-    // Place left-to-right respecting preferred anchors with zero overlap
-    let cursorX = 0;
+    let cursor = 0;
     for (const unit of units) {
-      const desiredX = unit.anchorX !== null ? unit.anchorX - unit.width / 2 : cursorX;
-      unit.x = Math.max(cursorX, desiredX);
-      cursorX = unit.x + unit.width + UNIT_GAP;
+      const desired = unit.anchor !== null ? unit.anchor - unit.size / 2 : cursor;
+      unit.pos = Math.max(cursor, desired);
+      cursor = unit.pos + unit.size + unitGap;
 
-      // Record member centers
       unit.members.forEach((m, idx) => {
-        const cx = unit.x + idx * (CARD_W + SPOUSE_GAP) + CARD_W / 2;
-        memberCenterX.set(m.id, cx);
+        memberCenter.set(m.id, unit.pos + idx * (cardExtent + spouseGap) + cardExtent / 2);
       });
     }
 
-    const rowEnd = units.length > 0 ? units[units.length - 1].x + units[units.length - 1].width : 0;
-    maxRowWidth = Math.max(maxRowWidth, rowEnd);
+    const rowEnd = units.length > 0 ? units[units.length - 1].pos + units[units.length - 1].size : 0;
+    maxCrossSpan = Math.max(maxCrossSpan, rowEnd);
   }
 
-  // Bottom-up centering pass: shift parent units toward midpoint of their children (if safe)
+  // Backward centering pass so parent units center cleanly with their children
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
     const units = unitsByRow.get(row)!;
 
     for (const unit of units) {
       const memberIds = new Set(unit.members.map((m) => m.id));
-      const childrenCenters: number[] = [];
+      const childCenters: number[] = [];
       for (const m of members) {
         if (m.parentIds.some((pid) => memberIds.has(pid))) {
-          const cx = memberCenterX.get(m.id);
-          if (cx !== undefined) childrenCenters.push(cx);
+          const cc = memberCenter.get(m.id);
+          if (cc !== undefined) childCenters.push(cc);
         }
       }
-      if (childrenCenters.length > 0) {
-        const minC = Math.min(...childrenCenters);
-        const maxC = Math.max(...childrenCenters);
-        unit.anchorX = (minC + maxC) / 2;
+      if (childCenters.length > 0) {
+        const minC = Math.min(...childCenters);
+        const maxC = Math.max(...childCenters);
+        unit.anchor = (minC + maxC) / 2;
       }
     }
 
-    // Re-pack preserving order and zero overlap
-    let cursorX = 0;
-    for (let uIdx = 0; uIdx < units.length; uIdx++) {
-      const unit = units[uIdx];
-      if (unit.anchorX !== null) {
-        const target = unit.anchorX - unit.width / 2;
-        unit.x = Math.max(cursorX, target);
+    let cursor = 0;
+    for (const unit of units) {
+      if (unit.anchor !== null) {
+        unit.pos = Math.max(cursor, unit.anchor - unit.size / 2);
       } else {
-        unit.x = Math.max(cursorX, unit.x);
+        unit.pos = Math.max(cursor, unit.pos);
       }
-      cursorX = unit.x + unit.width + UNIT_GAP;
+      cursor = unit.pos + unit.size + unitGap;
     }
 
-    // Update centers
     for (const unit of units) {
       unit.members.forEach((m, idx) => {
-        memberCenterX.set(m.id, unit.x + idx * (CARD_W + SPOUSE_GAP) + CARD_W / 2);
+        memberCenter.set(m.id, unit.pos + idx * (cardExtent + spouseGap) + cardExtent / 2);
       });
     }
-    const rowEnd = units.length > 0 ? units[units.length - 1].x + units[units.length - 1].width : 0;
-    maxRowWidth = Math.max(maxRowWidth, rowEnd);
+    const rowEnd = units.length > 0 ? units[units.length - 1].pos + units[units.length - 1].size : 0;
+    maxCrossSpan = Math.max(maxCrossSpan, rowEnd);
   }
 
-  // Center every row horizontally against the widest row (or align cleanly)
+  // Place nodes
   const nodes: PositionedNode[] = [];
   const nodeMap = new Map<string, PositionedNode>();
   const generationBands: GenerationBand[] = [];
 
   for (const row of rows) {
     const units = unitsByRow.get(row)!;
-    const rowMinX = units.length > 0 ? Math.min(...units.map((u) => u.x)) : 0;
-    const rowMaxX = units.length > 0 ? Math.max(...units.map((u) => u.x + u.width)) : 0;
-    const rowSpan = rowMaxX - rowMinX;
-    const offsetX = CANVAS_PAD_X + (maxRowWidth - rowSpan) / 2 - rowMinX;
-    const rowY = CANVAS_PAD_Y + row * (CARD_H + GEN_GAP);
+    const rowMin = units.length > 0 ? Math.min(...units.map((u) => u.pos)) : 0;
+    const rowMax = units.length > 0 ? Math.max(...units.map((u) => u.pos + u.size)) : 0;
+    const rowSpan = rowMax - rowMin;
+    const crossOffset = (isHorizontal ? padY : padX) + (maxCrossSpan - rowSpan) / 2 - rowMin;
+    const depthPos = isHorizontal
+      ? padX + row * (CARD_W + genGap)
+      : padY + row * (CARD_H + genGap);
 
-    let rowCount = 0;
+    let count = 0;
     for (const unit of units) {
       unit.members.forEach((m, idx) => {
-        const x = unit.x + offsetX + idx * (CARD_W + SPOUSE_GAP);
-        const y = rowY;
+        const x = isHorizontal ? depthPos : unit.pos + crossOffset + idx * (CARD_W + spouseGap);
+        const y = isHorizontal ? unit.pos + crossOffset + idx * (CARD_H + spouseGap) : depthPos;
         const pNode: PositionedNode = {
           member: m,
           x,
@@ -264,19 +289,21 @@ export function computeTreeLayout(members: FamilyMember[]): TreeLayoutResult {
         };
         nodes.push(pNode);
         nodeMap.set(m.id, pNode);
-        rowCount++;
+        count++;
       });
     }
 
     generationBands.push({
       generation: uniqueGens[row],
-      y: rowY,
+      x: isHorizontal ? depthPos : 16,
+      y: isHorizontal ? 20 : depthPos,
+      width: CARD_W,
       height: CARD_H,
-      count: rowCount,
+      count,
     });
   }
 
-  // Build Marriage Links
+  // Marriage links
   const marriageLinks: MarriageLink[] = [];
   const seenPairs = new Set<string>();
   for (const m of members) {
@@ -289,20 +316,49 @@ export function computeTreeLayout(members: FamilyMember[]): TreeLayoutResult {
       if (!nodeB) continue;
       seenPairs.add(pairKey);
 
-      const left = nodeA.x <= nodeB.x ? nodeA : nodeB;
-      const right = nodeA.x <= nodeB.x ? nodeB : nodeA;
-      marriageLinks.push({
-        id: pairKey,
-        a: left,
-        b: right,
-        midX: (left.x + left.width + right.x) / 2,
-        midY: (left.centerY + right.centerY) / 2,
-        y: left.centerY,
-      });
+      if (isHorizontal && Math.abs(nodeA.x - nodeB.x) < 10) {
+        const top = nodeA.y <= nodeB.y ? nodeA : nodeB;
+        const bottom = nodeA.y <= nodeB.y ? nodeB : nodeA;
+        const x1 = top.centerX;
+        const y1 = top.y + top.height;
+        const x2 = bottom.centerX;
+        const y2 = bottom.y;
+        marriageLinks.push({
+          id: pairKey,
+          a: top,
+          b: bottom,
+          x1,
+          y1,
+          x2,
+          y2,
+          midX: (x1 + x2) / 2,
+          midY: (y1 + y2) / 2,
+          y: (y1 + y2) / 2,
+        });
+      } else {
+        const left = nodeA.x <= nodeB.x ? nodeA : nodeB;
+        const right = nodeA.x <= nodeB.x ? nodeB : nodeA;
+        const x1 = left.x + left.width;
+        const y1 = left.centerY;
+        const x2 = right.x;
+        const y2 = right.centerY;
+        marriageLinks.push({
+          id: pairKey,
+          a: left,
+          b: right,
+          x1,
+          y1,
+          x2,
+          y2,
+          midX: (x1 + x2) / 2,
+          midY: (y1 + y2) / 2,
+          y: left.centerY,
+        });
+      }
     }
   }
 
-  // Build Parent -> Children Orthogonal Connectors grouped by parent-set
+  // Parent -> Child orthogonal connectors
   const parentGroups = new Map<string, { parentIds: string[]; children: PositionedNode[] }>();
   for (const m of members) {
     const validParents = m.parentIds.filter((pid) => nodeMap.has(pid)).sort();
@@ -321,72 +377,123 @@ export function computeTreeLayout(members: FamilyMember[]): TreeLayoutResult {
 
   parentGroups.forEach(({ parentIds, children }, groupKey) => {
     const parentNodes = parentIds.map((pid) => nodeMap.get(pid)!);
-    let anchorX = 0;
-    let anchorY = 0;
-
-    if (parentNodes.length >= 2) {
-      const pairKey = [parentNodes[0].member.id, parentNodes[1].member.id].sort().join('::');
-      const mLink = marriageLinks.find((l) => l.id === pairKey);
-      if (mLink && Math.abs(parentNodes[0].y - parentNodes[1].y) < 10) {
-        anchorX = mLink.midX;
-        anchorY = mLink.midY;
-      } else {
-        anchorX = (parentNodes[0].centerX + parentNodes[1].centerX) / 2;
-        anchorY = Math.max(parentNodes[0].y + parentNodes[0].height, parentNodes[1].y + parentNodes[1].height);
-      }
-    } else {
-      anchorX = parentNodes[0].centerX;
-      anchorY = parentNodes[0].y + parentNodes[0].height;
-    }
-
-    const minChildTopY = Math.min(...children.map((c) => c.y));
-    const maxParentBottomY = Math.max(...parentNodes.map((p) => p.y + p.height));
-    // Stagger bus lines gently to avoid collisions when multiple sibling groups share the gap
     const stagger = (busIdx % 3) * 8;
-    const busY = maxParentBottomY + Math.max(28, (minChildTopY - maxParentBottomY) * 0.45) + stagger - 4;
     busIdx++;
 
-    const paths: string[] = [];
-    // Vertical trunk from anchor to bus
-    paths.push(`M ${anchorX} ${anchorY} L ${anchorX} ${busY}`);
+    if (isHorizontal) {
+      let anchorX = 0;
+      let anchorY = 0;
+      if (parentNodes.length >= 2) {
+        const pairKey = [parentNodes[0].member.id, parentNodes[1].member.id].sort().join('::');
+        const mLink = marriageLinks.find((l) => l.id === pairKey);
+        if (mLink && Math.abs(parentNodes[0].x - parentNodes[1].x) < 10) {
+          // Branch smoothly out from the right edge midpoint of the couple stack
+          anchorX = Math.max(parentNodes[0].x + parentNodes[0].width, parentNodes[1].x + parentNodes[1].width);
+          anchorY = mLink.midY;
+        } else {
+          anchorX = Math.max(parentNodes[0].x + parentNodes[0].width, parentNodes[1].x + parentNodes[1].width);
+          anchorY = (parentNodes[0].centerY + parentNodes[1].centerY) / 2;
+        }
+      } else {
+        anchorX = parentNodes[0].x + parentNodes[0].width;
+        anchorY = parentNodes[0].centerY;
+      }
 
-    // Horizontal bus connecting anchorX and all children
-    const xs = [anchorX, ...children.map((c) => c.centerX)];
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    if (maxX - minX > 1) {
-      paths.push(`M ${minX} ${busY} L ${maxX} ${busY}`);
+      const maxParentRightX = Math.max(...parentNodes.map((p) => p.x + p.width));
+      const minChildLeftX = Math.min(...children.map((c) => c.x));
+      const busX = maxParentRightX + Math.max(24, (minChildLeftX - maxParentRightX) * 0.45) + stagger - 4;
+
+      const paths: string[] = [];
+      // Connect parents to trunk right edge neatly if stacked couple
+      if (parentNodes.length >= 2 && Math.abs(parentNodes[0].x - parentNodes[1].x) < 10) {
+        const topP = parentNodes[0].y <= parentNodes[1].y ? parentNodes[0] : parentNodes[1];
+        const botP = parentNodes[0].y <= parentNodes[1].y ? parentNodes[1] : parentNodes[0];
+        const railX = anchorX + 12;
+        paths.push(`M ${anchorX} ${topP.centerY} L ${railX} ${topP.centerY} L ${railX} ${botP.centerY} L ${anchorX} ${botP.centerY}`);
+        paths.push(`M ${railX} ${anchorY} L ${busX} ${anchorY}`);
+      } else {
+        paths.push(`M ${anchorX} ${anchorY} L ${busX} ${anchorY}`);
+      }
+
+      const ys = [anchorY, ...children.map((c) => c.centerY)];
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      if (maxY - minY > 1) {
+        paths.push(`M ${busX} ${minY} L ${busX} ${maxY}`);
+      }
+      for (const c of children) {
+        paths.push(`M ${busX} ${c.centerY} L ${c.x} ${c.centerY}`);
+      }
+
+      parentChildLinks.push({
+        id: groupKey,
+        pathD: paths.join(' '),
+        parentMidX: anchorX,
+        parentMidY: anchorY,
+        childIds: children.map((c) => c.member.id),
+        busY: busX,
+      });
+    } else {
+      let anchorX = 0;
+      let anchorY = 0;
+      if (parentNodes.length >= 2) {
+        const pairKey = [parentNodes[0].member.id, parentNodes[1].member.id].sort().join('::');
+        const mLink = marriageLinks.find((l) => l.id === pairKey);
+        if (mLink && Math.abs(parentNodes[0].y - parentNodes[1].y) < 10) {
+          anchorX = mLink.midX;
+          anchorY = mLink.midY;
+        } else {
+          anchorX = (parentNodes[0].centerX + parentNodes[1].centerX) / 2;
+          anchorY = Math.max(parentNodes[0].y + parentNodes[0].height, parentNodes[1].y + parentNodes[1].height);
+        }
+      } else {
+        anchorX = parentNodes[0].centerX;
+        anchorY = parentNodes[0].y + parentNodes[0].height;
+      }
+
+      const minChildTopY = Math.min(...children.map((c) => c.y));
+      const maxParentBottomY = Math.max(...parentNodes.map((p) => p.y + p.height));
+      const busY = maxParentBottomY + Math.max(28, (minChildTopY - maxParentBottomY) * 0.45) + stagger - 4;
+
+      const paths: string[] = [];
+      paths.push(`M ${anchorX} ${anchorY} L ${anchorX} ${busY}`);
+
+      const xs = [anchorX, ...children.map((c) => c.centerX)];
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      if (maxX - minX > 1) {
+        paths.push(`M ${minX} ${busY} L ${maxX} ${busY}`);
+      }
+      for (const c of children) {
+        paths.push(`M ${c.centerX} ${busY} L ${c.centerX} ${c.y}`);
+      }
+
+      parentChildLinks.push({
+        id: groupKey,
+        pathD: paths.join(' '),
+        parentMidX: anchorX,
+        parentMidY: anchorY,
+        childIds: children.map((c) => c.member.id),
+        busY,
+      });
     }
-
-    // Vertical drops down to each child top center
-    for (const c of children) {
-      paths.push(`M ${c.centerX} ${busY} L ${c.centerX} ${c.y}`);
-    }
-
-    parentChildLinks.push({
-      id: groupKey,
-      pathD: paths.join(' '),
-      parentMidX: anchorX,
-      parentMidY: anchorY,
-      childIds: children.map((c) => c.member.id),
-      busY,
-    });
   });
 
-  // Normalize min X/Y so canvas always starts cleanly with padding
-  const totalWidth = Math.max(920, maxRowWidth + CANVAS_PAD_X * 2);
-  const totalHeight = Math.max(
-    520,
-    CANVAS_PAD_Y * 2 + rows.length * CARD_H + Math.max(0, rows.length - 1) * GEN_GAP
-  );
+  const width = isHorizontal
+    ? Math.max(640, padX * 2 + rows.length * CARD_W + Math.max(0, rows.length - 1) * genGap)
+    : Math.max(920, maxCrossSpan + padX * 2);
+  const height = isHorizontal
+    ? Math.max(520, maxCrossSpan + padY * 2)
+    : Math.max(520, padY * 2 + rows.length * CARD_H + Math.max(0, rows.length - 1) * genGap);
 
   return {
+    orientation,
     nodes,
     nodeMap,
     marriageLinks,
     parentChildLinks,
     generationBands,
-    width: totalWidth,
-    height: totalHeight,
+    width,
+    height,
   };
 }
