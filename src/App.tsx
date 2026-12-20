@@ -32,6 +32,7 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FamilyTreeCanvas } from './components/FamilyTreeCanvas';
 import { ManageHubPage } from './components/ManageHubPage';
+import { ManagePinGate } from './components/ManagePinGate';
 import { MemberDetailDrawer } from './components/MemberDetailDrawer';
 import { MemberFormModal } from './components/MemberFormModal';
 import { GoogleDriveModal } from './components/GoogleDriveModal';
@@ -132,10 +133,15 @@ function FamilyTreeApp() {
       setDriveAccessToken(tok);
       setIsAdmin(adm);
       if (!u || !adm) {
-        clearAdminPinToken();
-        setPinUnlocked(false);
+        // Keep manage page session independent when just checking Google auth
+        if (!u) {
+          clearAdminPinToken();
+          setPinUnlocked(false);
+        }
       } else {
-        void validateAdminPinSession().then((ok) => setPinUnlocked(ok));
+        void validateAdminPinSession().then((ok) => {
+          if (ok) setPinUnlocked(true);
+        });
       }
     });
     return unsub;
@@ -217,17 +223,9 @@ function FamilyTreeApp() {
       setDriveAccessToken(result.accessToken);
       setIsAdmin(result.isAdmin);
       if (result.isAdmin) {
-        const alreadyValid = await validateAdminPinSession();
-        setPinUnlocked(alreadyValid);
-        if (alreadyValid) {
-          notify(`Selamat datang, ${result.user.displayName || result.user.email}.`);
-          setShowAdminModal(false);
-        } else {
-          notify('Berhasil masuk Google. Silakan verifikasi kode admin.');
-        }
+        notify(`Selamat datang, ${result.user.displayName || result.user.email}.`);
+        setShowAdminModal(false);
       } else {
-        clearAdminPinToken();
-        setPinUnlocked(false);
         notify('Masuk sebagai pengunjung (hanya lihat).');
       }
       return result.accessToken;
@@ -391,8 +389,9 @@ function FamilyTreeApp() {
         <button
           type="button"
           onClick={() => setActivePage('tree')}
-          className="font-serif text-base sm:text-lg font-semibold tracking-tight text-[#1F1B18] whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-2 font-serif text-base sm:text-lg font-semibold tracking-tight text-[#1F1B18] whitespace-nowrap shrink-0 cursor-pointer"
         >
+          <RoleAvatar role="kakek" size={26} />
           <span className="sm:hidden">Bolang Tree</span>
           <span className="hidden sm:inline">Bolang Family Tree</span>
         </button>
@@ -426,7 +425,7 @@ function FamilyTreeApp() {
           </button>
         </nav>
 
-        {/* Zone 3: 1 Primary Action */}
+        {/* Zone 3: 1 Primary Action (no Buka Kode button) */}
         <button
           type="button"
           onClick={() => {
@@ -434,12 +433,12 @@ function FamilyTreeApp() {
             setShowAdminModal(true);
           }}
           className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[36px] ${
-            canEdit
+            isAdmin
               ? 'bg-[#E9F0ED] text-[#1B4D3E] border border-[#BFD0C7] hover:bg-[#DDE7E2]'
               : 'bg-[#1B4D3E] text-white hover:bg-[#143B30]'
           }`}
         >
-          {canEdit ? 'Admin' : isAdmin ? 'Buka Kode' : 'Masuk'}
+          {user ? 'Admin' : 'Masuk'}
         </button>
       </header>
 
@@ -462,22 +461,32 @@ function FamilyTreeApp() {
             </div>
           </div>
         ) : activePage === 'manage' ? (
-          <ManageHubPage
-            family={familyMeta}
-            members={members}
-            isAdminUnlocked={canEdit}
-            exportingPdf={exportingPdf}
-            seedingSample={seedingSample}
-            onViewMemberInTree={handleFocusMember}
-            onAddMember={() => openAddMember()}
-            onEditMember={openEditMember}
-            onDeleteMember={(m) => setMemberToDelete(m)}
-            onExportPdf={handleExportPdf}
-            onOpenDrive={() => setShowDriveModal(true)}
-            onOpenShare={() => setShowShareModal(true)}
-            onSeedSample={handleSeedSample}
-            onOpenAdminLogin={() => setShowAdminModal(true)}
-          />
+          !pinUnlocked ? (
+            <ManagePinGate
+              onUnlocked={() => {
+                setPinUnlocked(true);
+                notify('Halaman Kelola terbuka.');
+              }}
+              onBackToTree={() => setActivePage('tree')}
+            />
+          ) : (
+            <ManageHubPage
+              family={familyMeta}
+              members={members}
+              isAdminUnlocked={isAdmin}
+              exportingPdf={exportingPdf}
+              seedingSample={seedingSample}
+              onViewMemberInTree={handleFocusMember}
+              onAddMember={() => openAddMember()}
+              onEditMember={openEditMember}
+              onDeleteMember={(m) => setMemberToDelete(m)}
+              onExportPdf={handleExportPdf}
+              onOpenDrive={() => setShowDriveModal(true)}
+              onOpenShare={() => setShowShareModal(true)}
+              onSeedSample={handleSeedSample}
+              onOpenAdminLogin={() => setShowAdminModal(true)}
+            />
+          )
         ) : members.length === 0 ? (
           <div className="h-full overflow-y-auto flex items-center justify-center p-5 sm:p-6 tree-canvas-grid">
             <div className="max-w-xl w-full bg-white border border-[#E0D8CC] rounded-xl p-7 sm:p-9 text-center space-y-6 shadow-[0_8px_28px_rgba(31,27,24,0.06)]">
@@ -532,10 +541,13 @@ function FamilyTreeApp() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => setShowAdminModal(true)}
+                  onClick={() => {
+                    if (isAdmin) setActivePage('manage');
+                    else setShowAdminModal(true);
+                  }}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1B4D3E] text-white text-sm font-semibold hover:bg-[#143B30] cursor-pointer"
                 >
-                  {isAdmin ? 'Buka Kode Admin' : 'Masuk Admin'}
+                  {isAdmin ? 'Buka Halaman Kelola' : 'Masuk Admin'}
                 </button>
               )}
             </div>
@@ -659,7 +671,6 @@ function FamilyTreeApp() {
         open={showAdminModal}
         user={user}
         isAdmin={isAdmin}
-        pinUnlocked={pinUnlocked}
         loading={authLoading}
         error={authError}
         onClose={() => setShowAdminModal(false)}
@@ -667,15 +678,6 @@ function FamilyTreeApp() {
           await handleSignIn();
         }}
         onSignOut={handleSignOut}
-        onPinUnlocked={() => {
-          setPinUnlocked(true);
-          notify('Akses edit admin terbuka.');
-        }}
-        onLockPin={() => {
-          clearAdminPinToken();
-          setPinUnlocked(false);
-          notify('Mode edit dikunci kembali.');
-        }}
       />
 
       <MemberFormModal

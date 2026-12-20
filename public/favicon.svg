@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <clipPath id="kakek_clip">
+      <circle cx="32" cy="32" r="29" />
+    </clipPath>
+  </defs>
+  <circle cx="32" cy="32" r="30.5" fill="#EFE9DE" stroke="#8C6239" stroke-width="2.5" />
+  <g clip-path="url(#kakek_clip)">
+    <!-- Coat / Shirt -->
+    <path d="M12 60c0-12 9-18 20-18s20 6 20 18" fill="#5A4A3A" stroke="#2F261F" stroke-width="1.8" />
+    <path d="M25.5 42l6.5 8.5L38.5 42" fill="#EFE9DE" stroke="#2F261F" stroke-width="1.5" stroke-linejoin="round" />
+    <path d="M32 50.5V60" stroke="#8C6239" stroke-width="2" />
+    <!-- Face -->
+    <circle cx="32" cy="27" r="12.5" fill="#E8CBB0" stroke="#2F261F" stroke-width="1.8" />
+    <!-- White / Silver hair -->
+    <path d="M19.5 26c-1.2-7.5 4.8-12.5 12.5-12.5S45.7 18.5 44.5 26c-2.4-3-4.2-5.4-4.2-5.4s-3.6 3.6-8.3 3.6-8.3-3.6-8.3-3.6-1.8 2.4-4.2 5.4z" fill="#CFC9BF" stroke="#2F261F" stroke-width="1.5" />
+    <path d="M18.5 27.5h2v3.8h-2zM43.5 27.5h2v3.8h-2z" fill="#CFC9BF" />
+    <!-- Glasses -->
+    <circle cx="27.2" cy="27.5" r="3.8" fill="none" stroke="#2F261F" stroke-width="1.5" />
+    <circle cx="36.8" cy="27.5" r="3.8" fill="none" stroke="#2F261F" stroke-width="1.5" />
+    <path d="M31 27.5h2" stroke="#2F261F" stroke-width="1.5" />
+    <circle cx="27.2" cy="27.5" r="1.25" fill="#2F261F" />
+    <circle cx="36.8" cy="27.5" r="1.25" fill="#2F261F" />
+    <!-- Mustache & warm smile -->
+    <path d="M25.5 33.4c2.4-2 10.6-2 13 0-1.9 1.5-4.1 1.2-6.5.5-2.4.7-4.6 1-6.5-.5z" fill="#CFC9BF" stroke="#2F261F" stroke-width="1.1" />
+    <path d="M29 36.2c1.8 1.1 4.2 1.1 6 0" fill="none" stroke="#2F261F" stroke-width="1.5" stroke-linecap="round" />
+  </g>
+</svg>
