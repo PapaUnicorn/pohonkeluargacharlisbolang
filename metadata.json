@@ -1,0 +1,6 @@
+{
+  "name": "Bolang Family Tree",
+  "description": "Aplikasi silsilah keluarga interaktif yang mudah digunakan dan dapat dibagikan, lengkap dengan login admin, pencarian anggota, ikon generasi, integrasi Google Drive, dan ekspor PDF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

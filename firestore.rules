@@ -1,0 +1,260 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]*$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'akuninidijual01@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidRoleIcon(role) {
+      return role in ['kakek', 'nenek', 'ayah', 'ibu', 'remaja_putra', 'remaja_putri', 'bayi'];
+    }
+
+    function isValidGender(g) {
+      return g in ['L', 'P'];
+    }
+
+    function isValidIdArray(arr, maxLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 128 && arr[0].matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+
+    // --- Validation Blueprints ---
+    function isValidFamily(data) {
+      return data.keys().hasAll(['title', 'description', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'title',
+          'description',
+          'rootMemberId',
+          'ownerId',
+          'driveFileId',
+          'driveFileName',
+          'driveSyncedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.description is string && data.description.size() <= 400 &&
+        isValidId(data.ownerId) &&
+        (!('rootMemberId' in data) || isOptionalId(data.rootMemberId)) &&
+        (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 200)) &&
+        (!('driveFileName' in data) || (data.driveFileName is string && data.driveFileName.size() <= 200)) &&
+        (!('driveSyncedAt' in data) || (data.driveSyncedAt is string && data.driveSyncedAt.size() <= 60)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll([
+          'familyId',
+          'fullName',
+          'roleIcon',
+          'gender',
+          'birthPlace',
+          'birthDate',
+          'isDeceased',
+          'deathDate',
+          'parentIds',
+          'spouseIds',
+          'generation',
+          'order',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'familyId',
+          'fullName',
+          'nickname',
+          'roleIcon',
+          'gender',
+          'birthPlace',
+          'birthDate',
+          'isDeceased',
+          'deathDate',
+          'deathPlace',
+          'parentIds',
+          'spouseIds',
+          'generation',
+          'order',
+          'notes',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.familyId) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 150 &&
+        (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 60)) &&
+        isValidRoleIcon(data.roleIcon) &&
+        isValidGender(data.gender) &&
+        data.birthPlace is string && data.birthPlace.size() <= 120 &&
+        data.birthDate is string && data.birthDate.size() <= 30 &&
+        data.isDeceased is bool &&
+        data.deathDate is string && data.deathDate.size() <= 30 &&
+        (!('deathPlace' in data) || (data.deathPlace is string && data.deathPlace.size() <= 120)) &&
+        isValidIdArray(data.parentIds, 2) &&
+        isValidIdArray(data.spouseIds, 6) &&
+        data.generation is int && data.generation >= 0 && data.generation <= 12 &&
+        data.order is int && data.order >= 0 && data.order <= 1000 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        isValidId(data.addedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    // --- /families/{familyId} ---
+    match /families/{familyId} {
+      // Shareable family tree metadata (no PII)
+      allow get: if isValidId(familyId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(familyId) &&
+        isValidFamily(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() &&
+        isValidId(familyId) &&
+        isValidFamily(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'description',
+          'rootMemberId',
+          'driveFileId',
+          'driveFileName',
+          'driveSyncedAt',
+          'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(familyId) &&
+        isAdmin();
+
+      // --- /families/{familyId}/members/{memberId} ---
+      match /members/{memberId} {
+        // Shareable genealogy member records (no email/phone/address PII)
+        allow get: if isValidId(familyId) && isValidId(memberId);
+        allow list: if isValidId(familyId) && resource.data.familyId == familyId;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(familyId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          incoming().familyId == familyId &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isAdmin() &&
+          exists(/databases/$(database)/documents/families/$(familyId));
+
+        allow update: if isVerifiedUser() &&
+          isValidId(familyId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          incoming().familyId == existing().familyId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName',
+            'nickname',
+            'roleIcon',
+            'gender',
+            'birthPlace',
+            'birthDate',
+            'isDeceased',
+            'deathDate',
+            'deathPlace',
+            'parentIds',
+            'spouseIds',
+            'generation',
+            'order',
+            'notes',
+            'updatedAt'
+          ]) &&
+          isAdmin();
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(familyId) &&
+          isValidId(memberId) &&
+          isAdmin();
+      }
+    }
+
+    // --- /admins/{uid} (PII Isolated) ---
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isVerifiedUser() && isAdmin();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidAdmin(incoming()) &&
+        incoming().uid == uid &&
+        incoming().addedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isAdmin();
+    }
+  }
+}

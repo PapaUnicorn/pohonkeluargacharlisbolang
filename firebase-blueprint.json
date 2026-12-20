@@ -1,0 +1,226 @@
+{
+  "entities": {
+    "Family": {
+      "title": "Family",
+      "description": "Metadata dokumen silsilah keluarga yang dapat dibagikan kepada seluruh anggota.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Judul silsilah keluarga."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Deskripsi singkat atau sejarah keluarga."
+        },
+        "rootMemberId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "ID anggota akar opsional."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID admin pembuat silsilah."
+        },
+        "driveFileId": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "ID berkas JSON terakhir yang disinkronkan ke Google Drive."
+        },
+        "driveFileName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Nama berkas Google Drive terakhir."
+        },
+        "driveSyncedAt": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Waktu sinkronisasi Google Drive terakhir dalam format ISO."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat dokumen dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat dokumen diperbarui."
+        }
+      },
+      "required": ["title", "description", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Data individu anggota keluarga dalam pohon silsilah.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID dokumen keluarga induk."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150,
+          "description": "Nama lengkap anggota keluarga tanpa awalan tanda salib."
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Nama panggilan opsional."
+        },
+        "roleIcon": {
+          "type": "string",
+          "enum": ["kakek", "nenek", "ayah", "ibu", "remaja_putra", "remaja_putri", "bayi"],
+          "description": "Kategori ikon karakter anggota keluarga."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["L", "P"],
+          "description": "Jenis kelamin anggota (L atau P)."
+        },
+        "birthPlace": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Kota atau tempat lahir."
+        },
+        "birthDate": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Tanggal lahir format YYYY-MM-DD atau kosong."
+        },
+        "isDeceased": {
+          "type": "boolean",
+          "description": "Menandakan anggota telah meninggal dunia (tampil tanda salib + sebelum nama)."
+        },
+        "deathDate": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Tanggal meninggal format YYYY-MM-DD atau kosong."
+        },
+        "deathPlace": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Tempat meninggal atau peristirahatan terakhir."
+        },
+        "parentIds": {
+          "type": "array",
+          "description": "Daftar maksimal 2 ID orang tua."
+        },
+        "spouseIds": {
+          "type": "array",
+          "description": "Daftar maksimal 6 ID pasangan."
+        },
+        "generation": {
+          "type": "integer",
+          "description": "Tingkat generasi (0 adalah generasi tertua)."
+        },
+        "order": {
+          "type": "integer",
+          "description": "Urutan tampilan dalam satu generasi atau saudara."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Catatan keluarga atau biografi singkat."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID admin yang menambahkan anggota ini."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat anggota ditambahkan."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat data anggota diubah."
+        }
+      },
+      "required": [
+        "familyId",
+        "fullName",
+        "roleIcon",
+        "gender",
+        "birthPlace",
+        "birthDate",
+        "isDeceased",
+        "deathDate",
+        "parentIds",
+        "spouseIds",
+        "generation",
+        "order",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Daftar UID admin terverifikasi untuk hak akses edit silsilah.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID Firebase Auth pengguna admin."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "Alamat email Google terverifikasi admin."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nama tampilan admin."
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID admin yang menambahkan."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat admin ditambahkan."
+        }
+      },
+      "required": ["uid", "email", "displayName", "addedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/families/{familyId}": {
+      "schema": { "$ref": "#/entities/Family" },
+      "description": "Dokumen induk silsilah keluarga yang dapat dibagikan secara publik (hanya baca) dan diedit admin."
+    },
+    "/families/{familyId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Subkoleksi anggota keluarga dalam satu silsilah (tanpa data kontak pribadi/PII)."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Dokumen kontrol akses admin. Hanya dapat dibaca oleh admin terkait atau admin utama."
+    }
+  }
+}
