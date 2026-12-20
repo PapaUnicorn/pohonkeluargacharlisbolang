@@ -463,6 +463,11 @@ function FamilyTreeApp() {
         ) : activePage === 'manage' ? (
           !pinUnlocked ? (
             <ManagePinGate
+              isGoogleAdmin={isAdmin}
+              googleAuthLoading={authLoading}
+              onGoogleAdminSignIn={async () => {
+                await handleSignIn();
+              }}
               onUnlocked={() => {
                 setPinUnlocked(true);
                 notify('Halaman Kelola terbuka.');

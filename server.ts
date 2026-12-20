@@ -23,6 +23,9 @@ interface StoredHash {
 
 // First-run claimed passcode hash kept in memory only when ADMIN_PASSCODE env var is unset
 let claimedPasscodeHash: StoredHash | null = null;
+// Cached derived hash of process.env.ADMIN_PASSCODE to avoid recomputing scrypt twice per verify
+let cachedEnvSource = '';
+let cachedEnvHash: StoredHash | null = null;
 
 // In-memory rate limiter for passcode verification (5 failures per 15 min per IP)
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -132,6 +135,13 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
 
+  // Prevent CDN/browser proxies from caching admin PIN status or session responses
+  app.use('/api/admin-pin', (_req: Request, res: Response, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
+
   // Check whether admin passcode is configured via env or first-run claim
   app.get('/api/admin-pin/status', (_req: Request, res: Response) => {
     const source = getActivePasscodeSource();
@@ -198,8 +208,12 @@ async function startServer() {
 
     let valid = false;
     if (source === 'env') {
-      const envHash = hashPasscode((process.env.ADMIN_PASSCODE ?? '').trim());
-      valid = verifyAgainstHash(candidate, envHash);
+      const envVal = (process.env.ADMIN_PASSCODE ?? '').trim();
+      if (!cachedEnvHash || cachedEnvSource !== envVal) {
+        cachedEnvHash = hashPasscode(envVal);
+        cachedEnvSource = envVal;
+      }
+      valid = verifyAgainstHash(candidate, cachedEnvHash);
     } else if (claimedPasscodeHash) {
       valid = verifyAgainstHash(candidate, claimedPasscodeHash);
     }
@@ -228,6 +242,11 @@ async function startServer() {
       return;
     }
     res.json({ valid: true });
+  });
+
+  // Ensure unknown /api/* requests always return JSON instead of HTML/text fallback
+  app.all('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
   });
 
   if (isProduction) {
