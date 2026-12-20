@@ -3,8 +3,10 @@ import {
   formatDisplayName,
   formatIndonesianDate,
   formatLifespan,
+  getDeceasedLabel,
   getRoleIconMeta,
   isMemberDeceased,
+  stripCrossPrefix,
   type FamilyMember,
   type FamilyMetadata,
   type RoleIconType,
@@ -50,6 +52,80 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
     clipped = clipped.slice(0, -1);
   }
   return clipped + '…';
+}
+
+/**
+ * Draws a crisp memorial cross (♱) glyph on HTML5 canvas so PDF diagrams
+ * never render missing-glyph boxes on devices without East Syriac font coverage.
+ */
+function drawMemorialCrossCanvas(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  topY: number,
+  height: number,
+  color: string
+) {
+  const armW = height * 0.66;
+  const barY = topY + height * 0.34;
+  const strokeW = Math.max(1.2, height * 0.11);
+  const dotR = Math.max(0.9, height * 0.085);
+
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = strokeW;
+  ctx.lineCap = 'round';
+
+  ctx.beginPath();
+  ctx.moveTo(centerX, topY + dotR);
+  ctx.lineTo(centerX, topY + height - dotR);
+  ctx.moveTo(centerX - armW / 2 + dotR, barY);
+  ctx.lineTo(centerX + armW / 2 - dotR, barY);
+  ctx.stroke();
+
+  // Four terminal dots evoking ♱
+  const tips: Array<[number, number]> = [
+    [centerX, topY + dotR],
+    [centerX, topY + height - dotR],
+    [centerX - armW / 2 + dotR, barY],
+    [centerX + armW / 2 - dotR, barY],
+  ];
+  for (const [tx, ty] of tips) {
+    ctx.beginPath();
+    ctx.arc(tx, ty, dotR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws a crisp vector memorial cross (♱) inside jsPDF pages (built-in
+ * Helvetica/WinAnsiEncoding cannot encode U+2671 directly).
+ */
+function drawMemorialCrossPdf(
+  pdf: jsPDF,
+  centerX: number,
+  baselineY: number,
+  height: number,
+  rgb: [number, number, number]
+) {
+  const topY = baselineY - height * 0.85;
+  const armW = height * 0.66;
+  const barY = topY + height * 0.34;
+  const lineW = Math.max(0.22, height * 0.1);
+  const dotR = Math.max(0.16, height * 0.085);
+
+  pdf.setDrawColor(rgb[0], rgb[1], rgb[2]);
+  pdf.setFillColor(rgb[0], rgb[1], rgb[2]);
+  pdf.setLineWidth(lineW);
+
+  pdf.line(centerX, topY + dotR, centerX, topY + height - dotR);
+  pdf.line(centerX - armW / 2 + dotR, barY, centerX + armW / 2 - dotR, barY);
+
+  pdf.circle(centerX, topY + dotR, dotR, 'F');
+  pdf.circle(centerX, topY + height - dotR, dotR, 'F');
+  pdf.circle(centerX - armW / 2 + dotR, barY, dotR, 'F');
+  pdf.circle(centerX + armW / 2 - dotR, barY, dotR, 'F');
 }
 
 async function renderTreeCanvas(
@@ -111,7 +187,7 @@ async function renderTreeCanvas(
   ctx.fillStyle = '#6B6258';
   ctx.font = '500 12px "Helvetica Neue", Arial, sans-serif';
   ctx.fillText(
-    `${members.length} Anggota  ·  ${genCount} Generasi  ·  ${deceasedCount} Almarhum/ah  ·  Dicetak ${todayText}`,
+    `${members.length} Anggota  ·  ${genCount} Generasi  ·  ${deceasedCount} Telah Wafat  ·  Dicetak ${todayText}`,
     40,
     69
   );
@@ -123,7 +199,15 @@ async function renderTreeCanvas(
   ctx.fillText('Arsip Silsilah Keluarga', canvasW - 40, 44);
   ctx.fillStyle = '#786F65';
   ctx.font = '400 11px "Helvetica Neue", Arial, sans-serif';
-  ctx.fillText('Tanda (+) sebelum nama menandakan telah meninggal dunia', canvasW - 40, 66);
+  const noteSuffix = ') sebelum nama menandakan telah meninggal dunia';
+  const notePrefix = 'Tanda (';
+  const suffixW = ctx.measureText(noteSuffix).width;
+  const crossGap = 9;
+  const prefixW = ctx.measureText(notePrefix).width;
+  ctx.fillText(noteSuffix, canvasW - 40, 66);
+  drawMemorialCrossCanvas(ctx, canvasW - 40 - suffixW - crossGap / 2, 56, 10, '#5C5349');
+  ctx.fillText(notePrefix, canvasW - 40 - suffixW - crossGap, 66);
+  void prefixW;
   ctx.textAlign = 'left';
 
   // Offset tree drawing below header
@@ -212,10 +296,16 @@ async function renderTreeCanvas(
     ctx.font = '600 9.5px "Helvetica Neue", Arial, sans-serif';
     ctx.fillText(roleMeta.shortLabel.toUpperCase(), node.x + 74, node.y + 26);
 
-    // Full name (with + prefix if deceased!)
+    // Full name (with vector ♱ prefix if deceased)
     ctx.fillStyle = deceased ? '#3A3531' : '#1F1B18';
     ctx.font = '600 13px Georgia, "Times New Roman", serif';
-    ctx.fillText(truncateText(ctx, displayName, CARD_W - 86), node.x + 74, node.y + 46);
+    if (deceased) {
+      const cleanName = stripCrossPrefix(m.fullName);
+      drawMemorialCrossCanvas(ctx, node.x + 78, node.y + 35, 11.5, '#3A3531');
+      ctx.fillText(truncateText(ctx, cleanName, CARD_W - 99), node.x + 87, node.y + 46);
+    } else {
+      ctx.fillText(truncateText(ctx, displayName, CARD_W - 86), node.x + 74, node.y + 46);
+    }
 
     // Lifespan
     ctx.fillStyle = '#5C5349';
@@ -317,7 +407,12 @@ export async function buildFamilyTreePdfBlob(
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(9);
       pdf.setTextColor(107, 98, 88);
-      pdf.text('Tanda (+) sebelum nama menandakan anggota telah meninggal dunia.', 14, 22);
+      const legendPrefix = 'Tanda (';
+      const legendSuffix = ') sebelum nama menandakan anggota telah meninggal dunia.';
+      pdf.text(legendPrefix, 14, 22);
+      const prefixW = pdf.getTextWidth(legendPrefix);
+      drawMemorialCrossPdf(pdf, 14 + prefixW + 1.3, 22, 2.7, [107, 98, 88]);
+      pdf.text(legendSuffix, 14 + prefixW + 2.6, 22);
 
       // Divider
       pdf.setDrawColor(216, 207, 194);
@@ -329,11 +424,12 @@ export async function buildFamilyTreePdfBlob(
       pdf.setFontSize(8);
       pdf.setTextColor(27, 77, 62);
       pdf.text('GEN', 14, 31);
-      pdf.text('NAMA LENGKAP', 26, 31);
-      pdf.text('IKON', 78, 31);
+      pdf.text('NAMA LENGKAP', 24, 31);
+      pdf.text('JK', 72, 31);
+      pdf.text('IKON', 80, 31);
       pdf.text('TEMPAT / TGL LAHIR', 102, 31);
-      pdf.text('WAFAT', 146, 31);
-      pdf.text('ORANG TUA', 170, 31);
+      pdf.text('STATUS / WAFAT', 144, 31);
+      pdf.text('ORANG TUA', 173, 31);
       pdf.line(14, 33, dpW - 14, 33);
 
       // Footer
@@ -362,28 +458,36 @@ export async function buildFamilyTreePdfBlob(
       }
 
       const deceased = isMemberDeceased(m);
-      const displayName = formatDisplayName(m);
       const birthInfo = [m.birthPlace, formatIndonesianDate(m.birthDate, true)].filter(Boolean).join(', ') || '-';
-      const deathInfo = deceased ? formatIndonesianDate(m.deathDate, true) || 'Wafat' : 'Hidup';
+      const deathInfo = deceased
+        ? `${getDeceasedLabel(m)}${m.deathDate ? `, ${formatIndonesianDate(m.deathDate, true)}` : ''}`
+        : 'Hidup';
       const parentNames = m.parentIds
         .map((id) => byId.get(id))
         .filter((p): p is FamilyMember => Boolean(p))
-        .map((p) => formatDisplayName(p))
+        .map((p) => (isMemberDeceased(p) ? `Alm. ${stripCrossPrefix(p.fullName)}` : stripCrossPrefix(p.fullName)))
         .join(', ') || '-';
 
       pdf.setFont('helvetica', deceased ? 'bold' : 'normal');
       pdf.setFontSize(8.2);
-      pdf.setTextColor(deceased ? 70 : 31, deceased ? 65 : 27, deceased ? 60 : 24);
+      const nameRgb: [number, number, number] = deceased ? [70, 65, 60] : [31, 27, 24];
+      pdf.setTextColor(nameRgb[0], nameRgb[1], nameRgb[2]);
 
       pdf.text(`${m.generation + 1}`, 15, y);
-      pdf.text(pdf.splitTextToSize(displayName, 49)[0] || '', 26, y);
+      if (deceased) {
+        drawMemorialCrossPdf(pdf, 25.1, y, 2.5, nameRgb);
+        pdf.text(pdf.splitTextToSize(stripCrossPrefix(m.fullName), 41.5)[0] || '', 27.6, y);
+      } else {
+        pdf.text(pdf.splitTextToSize(stripCrossPrefix(m.fullName), 45)[0] || '', 24, y);
+      }
 
       pdf.setFont('helvetica', 'normal');
       pdf.setTextColor(92, 83, 73);
-      pdf.text(getRoleIconMeta(m.roleIcon).shortLabel, 78, y);
-      pdf.text(pdf.splitTextToSize(birthInfo, 41)[0] || '', 102, y);
-      pdf.text(pdf.splitTextToSize(deathInfo, 22)[0] || '', 146, y);
-      pdf.text(pdf.splitTextToSize(parentNames, 26)[0] || '', 170, y);
+      pdf.text(m.gender, 73, y);
+      pdf.text(getRoleIconMeta(m.roleIcon).shortLabel, 80, y);
+      pdf.text(pdf.splitTextToSize(birthInfo, 40)[0] || '', 102, y);
+      pdf.text(pdf.splitTextToSize(deathInfo, 27)[0] || '', 144, y);
+      pdf.text(pdf.splitTextToSize(parentNames, 23)[0] || '', 173, y);
 
       pdf.setDrawColor(235, 229, 220);
       pdf.setLineWidth(0.2);

@@ -135,19 +135,19 @@ export function getRoleIconMeta(roleIcon: RoleIconType): RoleIconMeta {
 }
 
 /**
- * Cleanly strips any leading "+" signs so raw names don't duplicate the memorial cross prefix.
+ * Cleanly strips any leading "♱" or "+" signs so raw names don't duplicate the memorial cross prefix.
  */
 export function stripCrossPrefix(rawName: string): string {
-  return rawName.trim().replace(/^(\+\s*)+/, '').trim();
+  return rawName.trim().replace(/^([+♱]\s*)+/, '').trim();
 }
 
 /**
- * Formats display name with "+ " prefix whenever the member is deceased.
+ * Formats display name with "♱ " prefix whenever the member is deceased.
  */
 export function formatDisplayName(member: Pick<FamilyMember, 'fullName' | 'isDeceased' | 'deathDate'>): string {
   const cleanName = stripCrossPrefix(member.fullName);
   const deceased = Boolean(member.isDeceased || (member.deathDate && member.deathDate.trim().length > 0));
-  return deceased ? `+ ${cleanName}` : cleanName;
+  return deceased ? `♱ ${cleanName}` : cleanName;
 }
 
 export function isMemberDeceased(member: Pick<FamilyMember, 'isDeceased' | 'deathDate'>): boolean {
@@ -194,15 +194,25 @@ export function extractYear(dateStr?: string): string {
   return match ? match[1] : '';
 }
 
-export function formatLifespan(member: Pick<FamilyMember, 'birthDate' | 'deathDate' | 'isDeceased'>): string {
+export function getGenderLabel(gender: GenderType): 'Laki-laki' | 'Perempuan' {
+  return gender === 'P' ? 'Perempuan' : 'Laki-laki';
+}
+
+export function getDeceasedLabel(member: Pick<FamilyMember, 'gender'>): 'Almarhum' | 'Almarhumah' {
+  return member.gender === 'P' ? 'Almarhumah' : 'Almarhum';
+}
+
+export function formatLifespan(
+  member: Pick<FamilyMember, 'birthDate' | 'deathDate' | 'isDeceased' | 'gender'>
+): string {
   const bYear = extractYear(member.birthDate);
   const deceased = isMemberDeceased(member);
   const dYear = extractYear(member.deathDate);
   if (bYear && deceased) {
-    return `${bYear} – ${dYear || 'Wafat'}`;
+    return `${bYear} – ${dYear || getDeceasedLabel(member)}`;
   }
   if (bYear) return `Lahir ${bYear}`;
-  if (deceased) return dYear ? `Wafat ${dYear}` : 'Almarhum/ah';
+  if (deceased) return dYear ? `Wafat ${dYear}` : getDeceasedLabel(member);
   return 'Tanggal lahir belum diisi';
 }
 

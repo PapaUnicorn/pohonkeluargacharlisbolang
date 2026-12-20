@@ -441,7 +441,7 @@ export function FamilyTreeCanvas({
         </span>
         <span aria-hidden="true" className="text-[#C8BDAE]">·</span>
         <span>
-          <strong className="font-semibold text-[#3F3A35]">+</strong> Almarhum/ah
+          <strong className="font-semibold text-[#3F3A35]">♱</strong> Telah Wafat
         </span>
       </div>
 

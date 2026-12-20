@@ -495,7 +495,7 @@ function FamilyTreeApp() {
                   {familyMeta.title}
                 </h1>
                 <p className="text-sm text-[#5C5349] leading-relaxed">
-                  Catat silsilah keluarga lengkap dengan tanda salib (+) untuk anggota yang telah wafat, lalu bagikan tautan kepada seluruh keluarga.
+                  Catat silsilah keluarga lengkap dengan simbol salib (♱) untuk anggota yang telah wafat, lalu bagikan tautan kepada seluruh keluarga.
                 </p>
               </div>
 

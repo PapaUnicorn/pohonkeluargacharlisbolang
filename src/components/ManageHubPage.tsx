@@ -13,6 +13,8 @@ import {
 import {
   formatDisplayName,
   formatIndonesianDate,
+  getDeceasedLabel,
+  getGenderLabel,
   getRoleIconMeta,
   isMemberDeceased,
   ROLE_ICONS,
@@ -101,7 +103,7 @@ export function ManageHubPage({
                 {family.title}
               </h1>
               <p className="text-sm text-[#6B6258] mt-1 tabular-nums">
-                {members.length} Anggota · {stats.generations.length} Generasi · {stats.deceased} Almarhum/ah (+)
+                {members.length} Anggota · {stats.generations.length} Generasi · {stats.deceased} Telah Wafat (♱)
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -214,7 +216,7 @@ export function ManageHubPage({
                   {([
                     { id: 'all', label: 'Semua' },
                     { id: 'living', label: 'Hidup' },
-                    { id: 'deceased', label: 'Wafat (+)' },
+                    { id: 'deceased', label: 'Wafat (♱)' },
                   ] as const).map((item) => (
                     <button
                       key={item.id}
@@ -322,13 +324,12 @@ export function ManageHubPage({
                             {displayName}
                           </div>
                           <div className="text-[11.5px] text-[#6B6258] truncate tabular-nums">
-                            {getRoleIconMeta(m.roleIcon).shortLabel} · Gen {m.generation + 1}
-                            {m.birthPlace ? ` · ${m.birthPlace}` : ''}
+                            {getGenderLabel(m.gender)} · {getRoleIconMeta(m.roleIcon).shortLabel} · Gen {m.generation + 1}
                           </div>
                           {(m.birthDate || deceased) && (
                             <div className="text-[11px] text-[#786F65] truncate tabular-nums">
                               {formatIndonesianDate(m.birthDate, true) || '—'}
-                              {deceased ? ` – ${formatIndonesianDate(m.deathDate, true) || 'Wafat'}` : ''}
+                              {deceased ? ` – ${formatIndonesianDate(m.deathDate, true) || getDeceasedLabel(m)}` : ''}
                             </div>
                           )}
                         </div>
@@ -366,10 +367,11 @@ export function ManageHubPage({
                     <thead>
                       <tr className="border-b border-[#E0D8CC] bg-[#FAF8F4] text-[11px] font-semibold text-[#5C5349] tracking-wide uppercase">
                         <th className="py-3 px-4">Anggota</th>
+                        <th className="py-3 px-4">JK</th>
                         <th className="py-3 px-4">Ikon</th>
                         <th className="py-3 px-4">Gen</th>
                         <th className="py-3 px-4">Tempat &amp; Tgl. Lahir</th>
-                        <th className="py-3 px-4">Tgl. Wafat</th>
+                        <th className="py-3 px-4">Status / Wafat</th>
                         <th className="py-3 px-4">Orang Tua</th>
                         {isAdminUnlocked && <th className="py-3 px-4 text-right">Aksi</th>}
                       </tr>
@@ -406,6 +408,9 @@ export function ManageHubPage({
                               </button>
                             </td>
                             <td className="py-3 px-4 text-xs text-[#5C5349] whitespace-nowrap">
+                              {getGenderLabel(m.gender)}
+                            </td>
+                            <td className="py-3 px-4 text-xs text-[#5C5349] whitespace-nowrap">
                               {getRoleIconMeta(m.roleIcon).shortLabel}
                             </td>
                             <td className="py-3 px-4 text-xs text-[#5C5349] tabular-nums whitespace-nowrap">
@@ -417,7 +422,9 @@ export function ManageHubPage({
                                 .join(', ') || '—'}
                             </td>
                             <td className="py-3 px-4 text-xs text-[#5C5349] whitespace-nowrap tabular-nums">
-                              {deceased ? formatIndonesianDate(m.deathDate, true) || 'Wafat' : '—'}
+                              {deceased
+                                ? `${getDeceasedLabel(m)}${m.deathDate ? ` · ${formatIndonesianDate(m.deathDate, true)}` : ''}`
+                                : 'Hidup'}
                             </td>
                             <td className="py-3 px-4 text-xs text-[#5C5349] max-w-[180px] truncate">
                               {parents || '—'}
@@ -457,7 +464,7 @@ export function ManageHubPage({
 
         {/* Quiet Footer Legend */}
         <footer className="pt-4 pb-6 border-t border-[#E0D8CC] flex flex-wrap items-center justify-between gap-2 text-xs text-[#786F65]">
-          <span>Tanda (+) sebelum nama menandakan anggota telah meninggal dunia.</span>
+          <span>Tanda (♱) sebelum nama menandakan anggota telah meninggal dunia.</span>
           <span>Klik nama anggota untuk membuka posisinya pada halaman Pohon.</span>
         </footer>
       </div>

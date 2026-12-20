@@ -3,6 +3,8 @@ import {
   calculateAgeText,
   formatDisplayName,
   formatIndonesianDate,
+  getDeceasedLabel,
+  getGenderLabel,
   getRoleIconMeta,
   isMemberDeceased,
   type FamilyMember,
@@ -124,9 +126,15 @@ export function MemberDetailDrawer({
 
           <dl className="divide-y divide-[#EDE7DD] border-y border-[#EDE7DD] text-sm">
             <div className="py-2.5 flex justify-between gap-4">
+              <dt className="text-[#786F65] shrink-0">Jenis Kelamin</dt>
+              <dd className="text-right text-[#1F1B18]">
+                {getGenderLabel(member.gender)}
+              </dd>
+            </div>
+            <div className="py-2.5 flex justify-between gap-4">
               <dt className="text-[#786F65] shrink-0">Status</dt>
               <dd className="text-right font-medium text-[#1F1B18]">
-                {deceased ? 'Telah Meninggal (+)' : 'Masih Hidup'}
+                {deceased ? `${getDeceasedLabel(member)} (♱)` : 'Masih Hidup'}
               </dd>
             </div>
             <div className="py-2.5 flex justify-between gap-4">

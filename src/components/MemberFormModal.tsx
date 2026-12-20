@@ -3,6 +3,8 @@ import { X } from 'lucide-react';
 import {
   FIELD_LIMITS,
   formatDisplayName,
+  getDeceasedLabel,
+  getGenderLabel,
   ROLE_ICONS,
   stripCrossPrefix,
   type FamilyMember,
@@ -92,7 +94,7 @@ export function MemberFormModal({
         deathDate: form.deathDate,
       })
     : form.isDeceased
-      ? '+ Nama Lengkap'
+      ? '♱ Nama Lengkap'
       : 'Nama Lengkap';
 
   const handleRoleSelect = (roleId: RoleIconType) => {
@@ -190,9 +192,10 @@ export function MemberFormModal({
                 {previewName}
               </div>
               <div className="text-xs text-[#6B6258] truncate">
-                {form.birthPlace || 'Tempat lahir'}
+                {getGenderLabel(form.gender)}
+                {form.birthPlace ? ` · ${form.birthPlace}` : ''}
                 {form.birthDate ? ` · ${form.birthDate}` : ''}
-                {form.isDeceased ? ' · Almarhum/ah' : ''}
+                {form.isDeceased ? ` · ${getDeceasedLabel({ gender: form.gender })}` : ''}
               </div>
             </div>
           </div>
@@ -262,18 +265,29 @@ export function MemberFormModal({
               />
             </div>
             <div className="sm:col-span-3">
-              <label htmlFor="member-gender" className="block text-xs font-semibold text-[#1F1B18] mb-1.5">
+              <span className="block text-xs font-semibold text-[#1F1B18] mb-1.5">
                 Jenis Kelamin
-              </label>
-              <select
-                id="member-gender"
-                value={form.gender}
-                onChange={(e) => setForm((prev) => ({ ...prev, gender: e.target.value === 'P' ? 'P' : 'L' }))}
-                className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#D4CBBF] bg-white text-[#1F1B18] focus:outline-none focus:ring-2 focus:ring-[#1B4D3E]/30 focus:border-[#1B4D3E]"
-              >
-                <option value="L">Laki-laki</option>
-                <option value="P">Perempuan</option>
-              </select>
+              </span>
+              <div className="grid grid-cols-2 p-1 rounded-lg bg-[#ECE7DD] gap-1">
+                {([
+                  { value: 'L', label: 'L' },
+                  { value: 'P', label: 'P' },
+                ] as const).map((g) => (
+                  <button
+                    key={g.value}
+                    type="button"
+                    aria-label={g.value === 'L' ? 'Laki-laki' : 'Perempuan'}
+                    onClick={() => setForm((prev) => ({ ...prev, gender: g.value }))}
+                    className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                      form.gender === g.value
+                        ? 'bg-white text-[#1B4D3E] shadow-xs'
+                        : 'text-[#5C5349] hover:text-[#1F1B18]'
+                    }`}
+                  >
+                    {g.value === 'L' ? 'Laki-laki' : 'Perempuan'}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -325,10 +339,10 @@ export function MemberFormModal({
               />
               <div>
                 <div className="text-sm font-medium text-[#1F1B18]">
-                  Sudah Meninggal Dunia
+                  Sudah Meninggal ({getDeceasedLabel({ gender: form.gender })})
                 </div>
                 <div className="text-xs text-[#6B6258]">
-                  Otomatis menampilkan tanda salib <strong className="text-[#1F1B18]">(+)</strong> di sebelum nama lengkap.
+                  Otomatis menampilkan simbol salib <strong className="text-[#1F1B18]">(♱)</strong> di sebelum nama dan label <strong>{getDeceasedLabel({ gender: form.gender })}</strong>.
                 </div>
               </div>
             </label>
